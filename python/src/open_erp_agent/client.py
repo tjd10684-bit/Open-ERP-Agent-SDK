@@ -1,0 +1,186 @@
+"""Small standard-library client for the Open ERP Agent API v1."""
+
+from __future__ import annotations
+
+import json
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+API_VERSION = "1"
+MAX_BODY_BYTES = 16 * 1024
+MAX_RESPONSE_BYTES = 1024 * 1024
+
+
+class AgentApiError(RuntimeError):
+    """A connection or API error, with the HTTP status and API code when available."""
+
+    def __init__(self, message: str, *, status: int | None = None, code: str | None = None):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+class AgentApiClient:
+    def __init__(self, endpoint: str, *, timeout: float = 5.0):
+        parsed = urlsplit(endpoint)
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname != "127.0.0.1"
+            or parsed.port is None
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in ("", "/")
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("Endpoint must be the local http://127.0.0.1:<port> URL shown by Open ERP.")
+        if timeout <= 0:
+            raise ValueError("timeout must be positive.")
+        self.endpoint = f"http://127.0.0.1:{parsed.port}"
+        self.timeout = timeout
+        self._token: str | None = None
+
+    def pair(self, code: str) -> dict:
+        if not isinstance(code, str) or not code:
+            raise ValueError("A one-time pairing code is required.")
+        result = self._post("/v1/pair", {"code": code})
+        if (
+            not isinstance(result, dict)
+            or result.get("api_version") != API_VERSION
+            or not isinstance(result.get("access_token"), str)
+            or not isinstance(result.get("capabilities"), list)
+            or "jobs.query" not in result["capabilities"]
+        ):
+            raise AgentApiError("Open ERP returned an unsupported pairing response.")
+        self._token = result["access_token"]
+        return {key: value for key, value in result.items() if key != "access_token"}
+
+    def query_jobs(self, *, filters: dict | None = None, group_by: str | None = None) -> dict:
+        payload: dict = {"filters": {} if filters is None else filters}
+        if group_by is not None:
+            payload["group_by"] = group_by
+        return self._post("/v1/jobs/query", payload, authenticated=True)
+
+    def part_operations(self, part_number: str, *, revision: str | None = None, customer: str | None = None) -> dict:
+        payload: dict = {"part_number": part_number}
+        if revision is not None:
+            payload["revision"] = revision
+        if customer is not None:
+            payload["customer"] = customer
+        return self._post("/v1/parts/operations", payload, authenticated=True)
+
+    def open_part(
+        self, *, build_ref: str, part_number: str, revision: str, customer: str,
+    ) -> dict:
+        return self._post(
+            "/v1/parts/open",
+            {
+                "build_ref": build_ref,
+                "part_number": part_number,
+                "revision": revision,
+                "customer": customer,
+            },
+            authenticated=True,
+        )
+
+    def propose_step_edit(
+        self, *, build_ref: str, part_number: str, revision: str, customer: str,
+        position: int, current_op_type: str, current_description: str, changes: dict,
+        timeout: float = 610.0,
+    ) -> dict:
+        """Show a step edit in Part Builder for review; the person must still click Save there."""
+        return self._post(
+            "/v1/parts/edit-step",
+            {
+                "build_ref": build_ref,
+                "part_number": part_number,
+                "revision": revision,
+                "customer": customer,
+                "position": position,
+                "current": {"op_type": current_op_type, "description": current_description},
+                "changes": changes,
+            },
+            authenticated=True,
+            timeout=timeout,
+        )
+
+    def add_material_plan_lines(
+        self, lines: list[dict], *, material: str | None = None, notes: str | None = None,
+    ) -> dict:
+        """Save open PO lines into this week's Material Planner plan; get the person's approval first.
+
+        Each line needs ``po_number``, ``part_number`` and ``revision``, and may add
+        ``release_number`` or ``line_number`` to pick one of several matching lines.
+        """
+        payload: dict = {"lines": lines}
+        if material is not None:
+            payload["material"] = material
+        if notes is not None:
+            payload["notes"] = notes
+        return self._post("/v1/material-plans/add-lines", payload, authenticated=True, timeout=130.0)
+
+    def query_contacts(self, name: str, *, kind: str | None = None, include_inactive: bool = False) -> dict:
+        """Find Contact Registry companies or people whose name or contact code contains ``name``."""
+        payload: dict = {"name": name}
+        if kind is not None:
+            payload["kind"] = kind
+        if include_inactive:
+            payload["include_inactive"] = True
+        return self._post("/v1/contacts/query", payload, authenticated=True)
+
+    def show_document(self, kind: str, number: str, *, customer: str | None = None) -> dict:
+        """Select a saved quote's or invoice's generated PDF in File Explorer (``kind`` is quote or invoice)."""
+        payload = {"kind": kind, "number": number}
+        if customer is not None:
+            payload["customer"] = customer
+        return self._post("/v1/documents/show", payload, authenticated=True, timeout=130.0)
+
+    def disconnect(self) -> None:
+        if self._token is None:
+            return
+        try:
+            self._post("/v1/disconnect", {}, authenticated=True)
+        finally:
+            self._token = None
+
+    def _post(
+        self, route: str, payload: dict, *, authenticated: bool = False, timeout: float | None = None,
+    ) -> dict:
+        body = json.dumps(payload, ensure_ascii=True, allow_nan=False).encode("utf-8")
+        if len(body) > MAX_BODY_BYTES:
+            raise ValueError("Request body exceeds the Open ERP Agent API limit.")
+        headers = {"Content-Type": "application/json"}
+        if authenticated:
+            if self._token is None:
+                raise AgentApiError("Pair with Open ERP before making this request.")
+            headers["Authorization"] = f"Bearer {self._token}"
+        request = Request(f"{self.endpoint}{route}", data=body, headers=headers, method="POST")
+        try:
+            with urlopen(request, timeout=timeout or self.timeout) as response:
+                raw_response = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw_response) > MAX_RESPONSE_BYTES:
+                raise AgentApiError("Open ERP returned a response that was too large.")
+            result = json.loads(raw_response.decode("utf-8"))
+        except HTTPError as error:
+            try:
+                details = json.loads(error.read(MAX_RESPONSE_BYTES + 1).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                details = {}
+            entry = details.get("error", {}) if isinstance(details, dict) else {}
+            if not isinstance(entry, dict):
+                entry = {}
+            if error.code == 401:
+                self._token = None
+            raise AgentApiError(
+                entry.get("message", f"Open ERP Agent API returned HTTP {error.code}."),
+                status=error.code,
+                code=entry.get("code"),
+            ) from error
+        except (URLError, TimeoutError, OSError) as error:
+            raise AgentApiError(f"Could not reach the Open ERP Agent API: {error}") from error
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise AgentApiError("Open ERP returned an invalid JSON response.") from error
+        if not isinstance(result, dict):
+            raise AgentApiError("Open ERP returned a response that was not a JSON object.")
+        return result
