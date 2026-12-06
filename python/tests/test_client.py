@@ -24,7 +24,7 @@ class FakeApi:
                         "capabilities": ["jobs.query"],
                         "session_idle_minutes": 30,
                     }
-                elif self.path in ("/v1/jobs/query", "/v1/parts/operations", "/v1/parts/open", "/v1/parts/edit-step", "/v1/material-plans/add-lines", "/v1/contacts/query", "/v1/documents/show") and self.headers.get("Authorization") == "Bearer secret-token":
+                elif self.path in ("/v1/jobs/query", "/v1/parts/operations", "/v1/parts/open", "/v1/parts/edit-step", "/v1/material-plans/add-lines", "/v1/contacts/query", "/v1/documents/show", "/v1/modules/open", "/v1/records/open", "/v1/parts/ordered-together", "/v1/crystal-ball/show-parts", "/v1/crystal-ball/parts") and self.headers.get("Authorization") == "Bearer secret-token":
                     response = {"records": [], "total": 0, "truncated": False}
                 elif self.path == "/v1/disconnect":
                     response = {"disconnected": True}
@@ -73,10 +73,17 @@ def test_python_client_pairs_queries_and_disconnects():
         )
         client.query_contacts("acme", kind="customer")
         client.show_document("quote", "Q-7", customer="Acme")
+        client.open_module("material_planner")
+        client.open_record("job", "9002", line_number=2)
+        client.ordered_together(years=3, min_orders=4)
+        client.show_crystal_ball_parts([{"customer": "Acme", "part_number": "P-10", "revision": "B"}], label="pairs")
+        client.crystal_ball_parts([{"part_number": "P-10"}], year=2026)
         client.disconnect()
         assert [item[0] for item in api.requests] == [
             "/v1/pair", "/v1/jobs/query", "/v1/parts/operations", "/v1/parts/open", "/v1/parts/edit-step",
-            "/v1/material-plans/add-lines", "/v1/contacts/query", "/v1/documents/show", "/v1/disconnect",
+            "/v1/material-plans/add-lines", "/v1/contacts/query", "/v1/documents/show", "/v1/modules/open",
+            "/v1/records/open", "/v1/parts/ordered-together", "/v1/crystal-ball/show-parts", "/v1/crystal-ball/parts",
+            "/v1/disconnect",
         ]
         assert api.requests[2][1] == {"part_number": "P-10", "revision": ""}
         assert api.requests[3][1]["build_ref"] == "build-1"
@@ -86,6 +93,11 @@ def test_python_client_pairs_queries_and_disconnects():
         }
         assert api.requests[6][1] == {"name": "acme", "kind": "customer"}
         assert api.requests[7][1] == {"kind": "quote", "number": "Q-7", "customer": "Acme"}
+        assert api.requests[8][1] == {"module": "material_planner"}
+        assert api.requests[9][1] == {"kind": "job", "number": "9002", "line_number": 2}
+        assert api.requests[10][1] == {"years": 3, "min_orders": 4}
+        assert api.requests[11][1]["label"] == "pairs"
+        assert api.requests[12][1] == {"parts": [{"part_number": "P-10"}], "year": 2026}
     finally:
         api.close()
 

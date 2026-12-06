@@ -74,6 +74,46 @@ client.query_contacts("acme", kind="customer")
 client.show_document("quote", "Q-1234", customer="Acme Corp")
 ```
 
+`modules.open` switches the Open ERP window to a module, as if the operator
+picked it in the sidebar, so an assistant can show where an answer comes from.
+It accepts a module id or sidebar label and changes nothing. Open ERP offers only
+modules the signed-in employee can use, and never Employee Registry:
+
+```python
+client.open_module("material_planner")
+```
+
+`records.open` shows one saved PO, quote or invoice in its builder, or a customer
+PO line in Job Builder (`kind="job"`). When the number matches more than one
+order or line it is rejected with the choices; the builder still asks before
+discarding unsaved work:
+
+```python
+client.open_record("po", "9001", release_number=2)
+client.open_record("job", "9002", part_number="P-10", revision="B")
+```
+
+`parts.ordered_together` finds groups of a customer's parts that keep appearing
+on the same PO (or, with `together="due_date"`, due the same day), and
+`crystal_ball.show_parts` limits Crystal Ball's Projections to a list of parts so
+the operator can compare their history and forecasts:
+
+```python
+groups = client.ordered_together(years=3, min_orders=3)["groups"]
+client.show_crystal_ball_parts(
+    [{"customer": g["customer"], **part} for g in groups[:3] for part in g["parts"]],
+    label="parts ordered together",
+)
+```
+
+`crystal_ball.parts` returns the numbers on those Projections rows (stock and
+when it was counted, yearly quantities, average, pace and short), without
+prices:
+
+```python
+client.crystal_ball_parts([{"part_number": "P-10", "customer": "Acme"}])
+```
+
 The code expires after 10 minutes and permits three attempts. Pairing is
 single-client and one-time. The bearer token is held in client memory; Open ERP
 expires it after 30 minutes without a request. Stop the API in Open ERP to

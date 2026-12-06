@@ -136,6 +136,49 @@ class AgentApiClient:
             payload["customer"] = customer
         return self._post("/v1/documents/show", payload, authenticated=True, timeout=130.0)
 
+    def open_module(self, module: str) -> dict:
+        """Switch the Open ERP window to a module (id such as ``material_planner``, or its sidebar label)."""
+        return self._post("/v1/modules/open", {"module": module}, authenticated=True, timeout=130.0)
+
+    def open_record(
+        self,
+        kind: str,
+        number: str,
+        *,
+        customer: str | None = None,
+        release_number: int | None = None,
+        line_number: int | None = None,
+        part_number: str | None = None,
+        revision: str | None = None,
+    ) -> dict:
+        """Show a saved record in its builder: ``kind`` is po, quote, invoice, or job (a PO line in Job Builder)."""
+        payload = {"kind": kind, "number": number}
+        for key, value in (("customer", customer), ("release_number", release_number), ("line_number", line_number),
+                           ("part_number", part_number), ("revision", revision)):
+            if value is not None:
+                payload[key] = value
+        return self._post("/v1/records/open", payload, authenticated=True, timeout=130.0)
+
+    def ordered_together(self, **options) -> dict:
+        """Groups of a customer's parts repeatedly on the same PO (options: years, min_orders, together,
+        pairs_only, customer, part_number, limit)."""
+        return self._post("/v1/parts/ordered-together", options, authenticated=True)
+
+    def show_crystal_ball_parts(self, parts: list[dict], *, label: str | None = None) -> dict:
+        """Limit Crystal Ball's Projections to parts given as ``{customer, part_number, revision}``."""
+        payload: dict = {"parts": parts}
+        if label is not None:
+            payload["label"] = label
+        return self._post("/v1/crystal-ball/show-parts", payload, authenticated=True, timeout=130.0)
+
+    def crystal_ball_parts(self, parts: list[dict], *, year: int | None = None) -> dict:
+        """Crystal Ball's Projections numbers (stock, yearly quantities, average, pace, short) for parts given
+        as ``{part_number[, revision][, customer]}``. Revenue and prices are not returned."""
+        payload: dict = {"parts": parts}
+        if year is not None:
+            payload["year"] = year
+        return self._post("/v1/crystal-ball/parts", payload, authenticated=True)
+
     def disconnect(self) -> None:
         if self._token is None:
             return

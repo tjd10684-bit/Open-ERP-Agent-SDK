@@ -56,7 +56,7 @@ Success (`200`):
   "api_version":"1",
   "access_token":"<bearer-token>",
   "database_name":"training.sqlite3",
-  "capabilities":["jobs.query","parts.operations","contacts.query","parts.open","parts.edit_step","material_plans.add_lines","documents.show"],
+  "capabilities":["jobs.query","parts.operations","contacts.query","parts.ordered_together","parts.open","parts.edit_step","material_plans.add_lines","documents.show","modules.open","records.open","crystal_ball.show_parts","crystal_ball.parts"],
   "session_idle_minutes":30
 }
 ```
@@ -232,7 +232,160 @@ the visible module/part only and cannot edit records.
 Edgar asks for tool approval before requesting navigation. Part Builder may
 also show its existing unsaved-changes confirmation.
 
-## Propose a build-step edit
+## Open a module
+
+Capability `modules.open`. `POST /v1/modules/open`
+
+```json
+{"module":"material_planner"}
+```
+
+This requests that Open ERP switch its window to a module, exactly as if the
+operator picked it in the sidebar. `module` is a module id or its sidebar label,
+case-insensitive. Open ERP offers only the sidebar modules the signed-in
+employee may use, and never Employee Registry; any other value is rejected with
+`invalid_request` listing the offered ids. Switching modules keeps unsaved work
+in other modules on screen, opens no record and changes nothing.
+
+```json
+{"module":"material_planner","label":"Material Planner","opened":true}
+```
+
+Module ids: `part_builder`, `quote_builder`, `po_builder`, `job_traveler` (Job
+Builder), `inspection_front_end` (Quality Builder), `invoicing` (Invoice
+Builder), `master_schedule`, `crystal_ball`, `material_planner`,
+`time_tracker`, `customer_registry` (Contact Registry), `sales`,
+`expense_tracker`, `finance`, `metrology_library`, `material_certificates`,
+`tooling_library`. This capability is optional; clients must check pairing's
+`capabilities`.
+
+## Open a saved record
+
+Capability `records.open`. `POST /v1/records/open`
+
+```json
+{"kind":"po","number":"9001","release_number":2}
+```
+
+This requests that Open ERP show one saved record in its builder, through the
+same helpers Open ERP's own drill-downs use. `kind` is:
+
+- `po`: a customer PO in PO Builder. May contain `customer` and
+  `release_number`. A plain number prefers the standard or blanket PO over its
+  releases; a release goes by its blanket's number.
+- `quote` or `invoice`: the newest saved quote or invoice with that number in
+  Quote Builder or Invoice Builder. May contain `customer`.
+- `job`: one standard or release PO line in Job Builder. May contain
+  `customer`, `release_number`, `line_number` (1-based), `part_number` and
+  `revision`. Blanket balances have no Job Builder lines.
+
+Numbers, customers, parts and revisions match case-insensitively. A request that
+matches more than one order or line is rejected with `invalid_request` listing up
+to 10 choices; clients should ask the user which is meant. The builder's own
+permission is required, and the builder still asks before discarding unsaved
+work. Nothing is changed.
+
+```json
+{"kind":"po","module":"PO Builder","number":"9001","customer":"Acme",
+ "order_type":"Release","release_number":2,"opened":true,
+ "next_step":"PO Builder is showing it."}
+```
+
+`job` results also contain `line_number`, `part_number` and `revision`.
+`opened` is false when the operator kept their unsaved work or the builder showed
+an error. This capability is optional; clients must check pairing's
+`capabilities`.
+
+## Parts ordered together
+
+Capability `parts.ordered_together`. `POST /v1/parts/ordered-together`
+
+```json
+{"years":3,"min_orders":3,"together":"po","pairs_only":false}
+```
+
+Finds groups of two or more of one customer's parts (keyed like Crystal Ball by
+customer, part number and revision, case-insensitive) that appear together in at
+least `min_orders` different orders. All fields are optional:
+
+- `years` (1–10, default 3): count standard and release PO lines due on or after
+  this many years ago, open orders included. Blanket balances and Crystal Ball's
+  yearly history without orders are not counted.
+- `min_orders` (2–20, default 3).
+- `together`: `po` (default) means on the same PO or release; `due_date` means
+  the customer has the lines due on the same day, even on separate POs.
+- `pairs_only` (default false): otherwise groups of up to 6 parts are found. A
+  recurring pair is always reported, with larger groups alongside; a group of
+  three or more parts is left out when a larger group was ordered together just
+  as often.
+- `customer` (exact, case-insensitive), `part_number` (groups containing it) and
+  `limit` (1–50, default 20).
+
+Requires Crystal Ball permission. Groups are most frequent first, then largest.
+
+```json
+{"definition":"Parts on the same customer PO or release at least 3 times, ...",
+ "due_from":"2023-12-04",
+ "groups":[{"customer":"Acme","parts":[{"part_number":"P-10","revision":"B"},
+   {"part_number":"P-11","revision":"B"}],"times":4,"last_due_date":"2026-11-01",
+   "orders":["9010","9001-R02","8890","8712"]}],
+ "total":12,"truncated":false}
+```
+
+`orders` lists up to 5 of the matching orders, newest due first.
+
+## Show parts in Crystal Ball
+
+Capability `crystal_ball.show_parts`. `POST /v1/crystal-ball/show-parts`
+
+```json
+{"parts":[{"customer":"Acme","part_number":"P-10","revision":"B"}],
+ "label":"parts ordered together"}
+```
+
+This requests that Open ERP switch to Crystal Ball and limit Projections to 1–100
+parts, the same way Master Schedule's **Show in Crystal Ball** does. Its banner
+reads "From Edgar (label)", lists parts Crystal Ball doesn't have, and **Clear
+Filter** restores the previous view. `label` is optional (1–120 characters).
+Requires Crystal Ball permission. Nothing is changed.
+
+```json
+{"opened":true,"requested":1,"found":1,"next_step":"Crystal Ball's Projections tab is showing only these parts. ..."}
+```
+
+This capability is optional; clients must check pairing's `capabilities`.
+
+## Read Crystal Ball part numbers
+
+Capability `crystal_ball.parts`. `POST /v1/crystal-ball/parts`
+
+```json
+{"parts":[{"part_number":"P-10","revision":"B","customer":"Acme"}],"year":2026}
+```
+
+Returns, read-only, the numbers Crystal Ball's Projections row shows for each
+listed part, computed with Crystal Ball's own model. `parts` lists 1–50 parts;
+`part_number` is required, and `revision` and `customer` narrow the match
+(case-insensitive; a part number alone matches every customer and revision).
+`year` defaults to the current year. Requires Crystal Ball permission.
+
+```json
+{"year":2026,"year_is_current":true,"meaning":"...",
+ "parts":[{"customer":"Acme","part_number":"P-10","revision":"B","treatment":"",
+   "notes":"","stock":9,"stock_checked":"2026-11-30",
+   "quantities":{"2022":78,"2023":154,"2024":74,"2025":144,"2026":62},
+   "average":124,"pace":67,"delta":-57,"short":53,"last_order_date":"2026-10-02",
+   "typical_order_quantity":12,"typical_interval_days":30,"next_expected_date":"2026-11-01"}],
+ "not_found":[],"truncated":false}
+```
+
+`stock` is the hand count taken on `stock_checked`; `null` means never counted.
+`quantities` are due quantities for the year and the four before it (stored
+history plus PO lines due that year). `average` covers the three full years
+before `year`; `pace` projects the current year to a full year; `delta` is pace
+minus average; `short` is average minus this year's quantity minus stock, never
+below 0. Revenue and prices are not returned. Requested parts that Crystal Ball
+doesn't know are listed in `not_found`.
 
 Capability `parts.edit_step`. `POST /v1/parts/edit-step`
 
