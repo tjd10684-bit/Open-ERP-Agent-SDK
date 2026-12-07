@@ -10,12 +10,19 @@ from open_erp_agent import AgentApiClient, AgentApiError
 class FakeApi:
     def __init__(self):
         self.requests = []
+        self.redirect_target = None
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 owner.requests.append((self.path, payload, self.headers.get("Authorization")))
+                if owner.redirect_target and self.path == "/v1/jobs/query":
+                    self.send_response(302)
+                    self.send_header("Location", owner.redirect_target)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if self.path == "/v1/pair":
                     response = {
                         "api_version": "1",
@@ -24,7 +31,14 @@ class FakeApi:
                         "capabilities": ["jobs.query"],
                         "session_idle_minutes": 30,
                     }
-                elif self.path in ("/v1/jobs/query", "/v1/parts/operations", "/v1/parts/open", "/v1/parts/edit-step", "/v1/material-plans/add-lines", "/v1/contacts/query", "/v1/documents/show", "/v1/modules/open", "/v1/records/open", "/v1/parts/ordered-together", "/v1/crystal-ball/show-parts", "/v1/crystal-ball/parts") and self.headers.get("Authorization") == "Bearer secret-token":
+                elif self.path == "/v1/crystal-ball/parts" and self.headers.get("Authorization") == "Bearer secret-token":
+                    response = {
+                        "parts": [{
+                            "customer": "Acme", "part_number": "P-10", "revision": "B",
+                            "stock": 9, "notes": "legacy free text", "unlisted_field": "unlisted",
+                        }]
+                    }
+                elif self.path in ("/v1/jobs/query", "/v1/records/timestamps", "/v1/parts/operations", "/v1/parts/open", "/v1/parts/edit-step", "/v1/material-plans/add-lines", "/v1/contacts/query", "/v1/documents/show", "/v1/modules/open", "/v1/records/open", "/v1/parts/ordered-together", "/v1/crystal-ball/show-parts", "/v1/crystal-ball/parts") and self.headers.get("Authorization") == "Bearer secret-token":
                     response = {"records": [], "total": 0, "truncated": False}
                 elif self.path == "/v1/disconnect":
                     response = {"disconnected": True}
@@ -77,7 +91,9 @@ def test_python_client_pairs_queries_and_disconnects():
         client.open_record("job", "9002", line_number=2)
         client.ordered_together(years=3, min_orders=4)
         client.show_crystal_ball_parts([{"customer": "Acme", "part_number": "P-10", "revision": "B"}], label="pairs")
-        client.crystal_ball_parts([{"part_number": "P-10"}], year=2026)
+        assert client.crystal_ball_parts([{"part_number": "P-10"}], year=2026)["parts"] == [{
+            "customer": "Acme", "part_number": "P-10", "revision": "B", "stock": 9,
+        }]
         client.disconnect()
         assert [item[0] for item in api.requests] == [
             "/v1/pair", "/v1/jobs/query", "/v1/parts/operations", "/v1/parts/open", "/v1/parts/edit-step",
@@ -102,6 +118,107 @@ def test_python_client_pairs_queries_and_disconnects():
         api.close()
 
 
+def test_timestamp_query_and_exact_record_open_forward_filters_and_authentication():
+    api = FakeApi()
+    try:
+        client = AgentApiClient(api.endpoint)
+        client.pair("code")
+        client.query_record_timestamps(
+            "quote", timestamp="created_at", last_days=5, order="oldest", limit=10, offset=0,
+            customer="Acme", revision="",
+        )
+        client.open_record("quote", "Q-7", customer="Acme", record_ref="quote-1")
+        client.open_record("quote", "", customer="Acme", record_ref="draft-1")
+        assert api.requests[1] == (
+            "/v1/records/timestamps",
+            {
+                "kind": "quote", "timestamp": "created_at", "last_days": 5, "order": "oldest",
+                "limit": 10, "offset": 0, "customer": "Acme", "revision": "",
+            },
+            "Bearer secret-token",
+        )
+        assert api.requests[2] == (
+            "/v1/records/open",
+            {"kind": "quote", "number": "Q-7", "customer": "Acme", "record_ref": "quote-1"},
+            "Bearer secret-token",
+        )
+        assert api.requests[3][1] == {
+            "kind": "quote", "number": "", "customer": "Acme", "record_ref": "draft-1",
+        }
+    finally:
+        api.close()
+
+
+def test_client_ignores_environment_proxies(monkeypatch):
+    api = FakeApi()
+    try:
+        monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+        monkeypatch.setenv("https_proxy", "http://127.0.0.1:1")
+        monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+        monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+        monkeypatch.setenv("no_proxy", "")
+        monkeypatch.setenv("NO_PROXY", "")
+        client = AgentApiClient(api.endpoint)
+        client.pair("code")
+        assert client.query_jobs()["total"] == 0
+    finally:
+        api.close()
+
+
+def test_client_does_not_follow_authenticated_redirects():
+    api = FakeApi()
+    target_requests = []
+
+    class TargetHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            target_requests.append((self.path, self.headers.get("Authorization")))
+            self.send_response(200)
+            self.end_headers()
+
+        def do_POST(self):
+            self.do_GET()
+
+        def log_message(self, *_args):
+            pass
+
+    target = ThreadingHTTPServer(("127.0.0.1", 0), TargetHandler)
+    target_thread = threading.Thread(target=target.serve_forever, daemon=True)
+    target_thread.start()
+    try:
+        client = AgentApiClient(api.endpoint)
+        client.pair("code")
+        api.redirect_target = f"http://127.0.0.1:{target.server_port}/capture"
+        with pytest.raises(AgentApiError) as error:
+            client.query_jobs()
+        assert error.value.status == 302
+        assert target_requests == []
+    finally:
+        api.close()
+        target.shutdown()
+        target.server_close()
+        target_thread.join(timeout=2)
+
+
+def test_open_part_uses_navigation_timeout():
+    api = FakeApi()
+    try:
+        client = AgentApiClient(api.endpoint)
+        client.pair("code")
+        timeouts = []
+        opener = client._opener
+
+        class RecordingOpener:
+            def open(self, request, *, timeout):
+                timeouts.append(timeout)
+                return opener.open(request, timeout=timeout)
+
+        client._opener = RecordingOpener()
+        client.open_part(build_ref="build-1", part_number="P-10", revision="B", customer="Acme")
+        assert timeouts == [130.0]
+    finally:
+        api.close()
+
+
 @pytest.mark.parametrize("endpoint", [
     "https://127.0.0.1:49152",
     "http://localhost:49152",
@@ -120,6 +237,8 @@ def test_client_requires_pairing_and_clears_token_after_disconnect():
         client = AgentApiClient(api.endpoint)
         with pytest.raises(AgentApiError, match="Pair with Open ERP"):
             client.query_jobs()
+        with pytest.raises(AgentApiError, match="Pair with Open ERP"):
+            client.query_record_timestamps("quote")
         client.pair("code")
         client.disconnect()
         with pytest.raises(AgentApiError, match="Pair with Open ERP"):

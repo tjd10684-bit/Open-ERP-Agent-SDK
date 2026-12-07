@@ -11,7 +11,8 @@ adding PO lines to the weekly Material Planner plan, Contact Registry lookups,
 and selecting a saved quote or invoice PDF in File Explorer.
 Start with
 [`PROTOCOL.md`](PROTOCOL.md) for the versioned HTTP contract. A dependency-free
-Python client is in [`python/`](python/).
+Python client is in [`python/`](python/). The [wiki](wiki/Home.md) explains what
+the SDK is for, what an agent does and how to attach a model.
 
 ## Python client
 
@@ -34,24 +35,30 @@ print(session["database_name"])
 print(client.query_jobs(filters={"due": "overdue_or_this_week"}))
 parts = client.part_operations("P-10")
 if parts["builds"]:
-    build = parts["builds"][0]
-    client.open_part(
-        build_ref=build["build_ref"],
-        part_number=build["part_number"],
-        revision=build["revision"],
-        customer=build["customer"],
-    )
-    saw = build["steps"][0]
-    client.propose_step_edit(
-        build_ref=build["build_ref"],
-        part_number=build["part_number"],
-        revision=build["revision"],
-        customer=build["customer"],
-        position=saw["position"],
-        current_op_type=saw["op_type"],
-        current_description=saw["description"],
-        changes={"description": "CUT TO 0.520 - 0.580"},
-    )
+    if "parts.open" in session["capabilities"] and len(parts["builds"]) == 1:
+        build = parts["builds"][0]
+        opened = client.open_part(
+            build_ref=build["build_ref"],
+            part_number=build["part_number"],
+            revision=build["revision"],
+            customer=build["customer"],
+        )
+        saw_steps = [
+            step for step in build["steps"]
+            if isinstance(step.get("op_type"), str) and step["op_type"].strip().casefold() == "saw"
+        ]
+        if opened.get("opened") and len(saw_steps) == 1 and "parts.edit_step" in session["capabilities"]:
+            saw = saw_steps[0]
+            client.propose_step_edit(
+                build_ref=build["build_ref"],
+                part_number=build["part_number"],
+                revision=build["revision"],
+                customer=build["customer"],
+                position=saw["position"],
+                current_op_type=saw["op_type"],
+                current_description=saw["description"],
+                changes={"description": "CUT TO 0.520 - 0.580"},
+            )
 client.disconnect()
 ```
 
@@ -91,6 +98,20 @@ discarding unsaved work:
 ```python
 client.open_record("po", "9001", release_number=2)
 client.open_record("job", "9002", part_number="P-10", revision="B")
+```
+
+`records.timestamps` searches saved record creation, update and other event
+times without prices or amounts, subject to each module's permission. Time
+Tracker is scoped to the signed-in employee unless they are an administrator;
+Employee Registry and inspection workbooks are not searched. Last-updated times
+are not a complete edit history. Check the capability before using it:
+
+```python
+if "records.timestamps" in session["capabilities"]:
+    recent = client.query_record_timestamps("quote", timestamp="created_at", last_days=5, limit=1)
+    if recent["records"] and "records.open" in session["capabilities"]:
+        quote = recent["records"][0]
+        client.open_record("quote", quote["number"], customer=quote["customer"], record_ref=quote["record_ref"])
 ```
 
 `parts.ordered_together` finds groups of a customer's parts that keep appearing

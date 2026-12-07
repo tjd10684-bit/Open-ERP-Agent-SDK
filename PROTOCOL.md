@@ -56,7 +56,7 @@ Success (`200`):
   "api_version":"1",
   "access_token":"<bearer-token>",
   "database_name":"training.sqlite3",
-  "capabilities":["jobs.query","parts.operations","contacts.query","parts.ordered_together","parts.open","parts.edit_step","material_plans.add_lines","documents.show","modules.open","records.open","crystal_ball.show_parts","crystal_ball.parts"],
+  "capabilities":["jobs.query","records.timestamps","parts.operations","contacts.query","parts.ordered_together","parts.open","parts.edit_step","material_plans.add_lines","documents.show","modules.open","records.open","crystal_ball.show_parts","crystal_ball.parts"],
   "session_idle_minutes":30
 }
 ```
@@ -156,6 +156,108 @@ Grouped response:
 }
 ```
 
+## Search record timestamps
+
+Capability `records.timestamps`. `POST /v1/records/timestamps`
+
+```json
+{"kind":"quote","timestamp":"created_at","last_days":5,"order":"newest","limit":20}
+```
+
+Searches one type at a time, with the signed-in employee's permission for its
+module. A missing, lazily initialized table is reported as an error; this route
+does not create tables, run migrations, read files or allow arbitrary SQL.
+`kind` is required. The table lists supported timestamps (default first) and
+exact, case-insensitive identifier filters:
+
+| Kind | Module permission | Timestamps | Filters |
+| --- | --- | --- | --- |
+| `part` | `part_builder` | `updated_at`, `created_at` | `customer`, `part_number`, `revision` |
+| `quote` | `quote_builder` | `updated_at`, `created_at` | `number`, `customer`, `part_number`, `revision` |
+| `invoice` | `invoicing` | `updated_at`, `created_at` | `number`, `customer` |
+| `po` | `po_builder` | `updated_at`, `created_at` | `number`, `customer` |
+| `job`, `traveler` | `job_traveler` | `updated_at`, `created_at` | `number`, `customer`, `part_number`, `revision` |
+| `contact` | `customer_registry` | `updated_at`, `created_at` | `name`, `number` |
+| `quote_follow_up` | `quote_builder` | `updated_at` | `number`, `customer`, `part_number`, `revision` |
+| `historical_quote` | `quote_builder` | `imported_at` | `number`, `customer`, `part_number`, `revision` |
+| `material_plan` | `material_planner` | `updated_at`, `created_at` | `name` |
+| `material_assignment` | `material_planner` | `updated_at` | `part_number`, `revision` |
+| `material_certificate` | `material_certificates` | `updated_at`, `created_at` | `number`, `name` |
+| `tooling_item` | `tooling_library` | `updated_at`, `created_at` | `number`, `name` |
+| `tooling_assembly` | `tooling_library` | `updated_at`, `created_at` | `name` |
+| `metrology_tool` | `metrology_library` | `updated_at`, `created_at` | `number`, `name` |
+| `calibration_event` | `metrology_library` | `created_at` | `number`, `name` |
+| `crystal_ball_part`, `crystal_ball_history` | `crystal_ball` | `updated_at` | `customer`, `part_number`, `revision` |
+| `expense` | `expense_tracker` | `updated_at`, `created_at` | `number`, `name` |
+| `finance_scenario` | `finance` | `updated_at`, `created_at` | `name` |
+| `finance_tax_mapping` | `finance` | `updated_at` | `name` |
+| `bank_import` | `finance` | `imported_at` | `name` |
+| `bank_event` | `finance` | `recorded_at` | none |
+| `board_card`, `board_event` | `master_schedule` | `updated_at` (card), `happened_at` (event) | `number`, `customer`, `part_number`, `revision` |
+| `schedule_note` | `master_schedule` | `updated_at` | `number`, `customer`, `part_number`, `revision` |
+| `schedule_component_note` | `job_traveler` | `updated_at` | `number`, `customer`, `part_number`, `revision` |
+| `po_closure` | `po_builder` | `closed_at` | `number`, `customer`, `part_number`, `revision` |
+| `work_session` | `time_tracker` | `started_at`, `ended_at` | `employee` |
+
+`number` for a PO release is its blanket's display number. `revision` may be
+the empty string to match blank revisions; other filters must not be blank.
+`order` is `newest` (default) or `oldest`. `limit` is 1–100 (default 20),
+and `offset` is 0–1,000,000. `date_from` and `date_to` are inclusive local
+calendar dates (`YYYY-MM-DD`) on the Open ERP computer. Alternatively,
+`last_days` is 1–3650 rolling 24-hour days ending at query time; it cannot be
+combined with date bounds. The response provides the equivalent UTC bounds and
+whether the upper bound is inclusive.
+
+Schedule note results identify existing PO lines or component jobs, not their
+private comment or status text; orphaned notes are omitted. The update time may
+come from a status change, comment change or migration and does not distinguish
+among them. Component notes additionally require Job Traveler permission.
+
+Open ERP normally stores lifecycle timestamps as UTC ISO strings; naive
+non-Time-Tracker timestamps are interpreted as UTC. Time Tracker stores
+local, naive start and end times without UTC offsets. Its response includes a
+`timezone_note` warning that daylight-saving transitions or time-zone changes
+can make converted instants ambiguous. Results include the raw saved time fields and
+`timestamp_local` for the selected time, including the computer's UTC offset.
+Different offsets and fractional seconds are ordered chronologically. Imported
+history's `imported_at` is an import time, not necessarily when a quote was
+created; `updated_at` does not provide a complete edit history or editor.
+
+```json
+{
+  "api_version":"1","kind":"quote","module":"Quote Builder","timestamp":"created_at",
+  "as_of_utc":"2026-12-06T18:00:00+00:00",
+  "from_inclusive_utc":"2026-12-01T18:00:00+00:00",
+  "until_utc":"2026-12-06T18:00:00+00:00","until_inclusive":true,
+  "order":"newest","limit":20,"offset":0,"total":1,"truncated":false,
+  "missing_timestamps":0,"invalid_timestamps":0,
+  "records":[{"record_ref":"quote-id","number":"Q-7","customer":"Acme","part_number":"P-10",
+              "revision":"B","created_at":"2026-12-05T12:00:00+00:00",
+              "updated_at":"2026-12-05T13:00:00+00:00","timestamp_local":"2026-12-05T07:00:00-05:00"}]
+}
+```
+
+`total` counts matching records with valid selected timestamps in the window;
+`truncated` means more are available after this page. `missing_timestamps` and
+`invalid_timestamps` count records matching the permission and identifier
+filters across all dates, because their dates cannot be determined. Clients
+should report these limitations and pagination. A paginated result can change
+if records are edited between calls.
+
+Only identifiers, event metadata and saved times are projected; prices, amounts,
+pay, session notes and file paths are omitted. `work_session` includes employee
+names and session times, restricted to the signed-in employee unless they have
+administrator permission; a non-admin without an employee identity is rejected.
+Employee Registry records and file-backed inspection workbooks are not searched.
+Edgar asks for approval before each read, and results go to the chat model.
+
+For a selected part, pass `record_ref` as `build_ref` plus its exact identifying
+fields to `parts.open`. For a selected PO, quote or invoice, pass `record_ref`
+and its number to `records.open` to select that exact saved record. A `job`
+reference identifies the saved job, but `records.open` can only navigate to its
+associated customer PO line, not necessarily that job or a component. References
+from other kinds are not generally valid for these open routes.
+
 ## Part operations
 
 Capability `parts.operations`. `POST /v1/parts/operations`
@@ -222,7 +324,8 @@ Capability `parts.open`. `POST /v1/parts/open`
 
 This requests that Open ERP show that exact saved build in Part Builder. The
 build reference and identifying fields must match a saved build returned by
-`parts.operations`. The signed-in employee must have Part Builder permission.
+`parts.operations` or a `part` from `records.timestamps` (use its `record_ref`
+as `build_ref`). The signed-in employee must have Part Builder permission.
 The host runs the navigation on its UI thread and reuses Part Builder's existing
 `open_part_for` flow, including its confirmation before discarding unsaved
 changes. A declined prompt returns `{"opened":false,"cancelled":true}`. This
@@ -296,6 +399,13 @@ work. Nothing is changed.
 an error. This capability is optional; clients must check pairing's
 `capabilities`.
 
+For `po`, `quote` or `invoice`, optional `record_ref` from a timestamp result
+selects that exact saved record instead of choosing by number. Its number,
+customer and optional release number must still match; a stale or mismatched
+reference is rejected. If that saved record has no number, pass an empty
+`number` with its `record_ref`; an empty number without a reference is rejected.
+`record_ref` is not accepted for `job`.
+
 ## Parts ordered together
 
 Capability `parts.ordered_together`. `POST /v1/parts/ordered-together`
@@ -367,12 +477,13 @@ Returns, read-only, the numbers Crystal Ball's Projections row shows for each
 listed part, computed with Crystal Ball's own model. `parts` lists 1–50 parts;
 `part_number` is required, and `revision` and `customer` narrow the match
 (case-insensitive; a part number alone matches every customer and revision).
-`year` defaults to the current year. Requires Crystal Ball permission.
+`year` defaults to the current year. Free-text notes are not returned. Requires
+Crystal Ball permission.
 
 ```json
 {"year":2026,"year_is_current":true,"meaning":"...",
  "parts":[{"customer":"Acme","part_number":"P-10","revision":"B","treatment":"",
-   "notes":"","stock":9,"stock_checked":"2026-11-30",
+   "stock":9,"stock_checked":"2026-11-30",
    "quantities":{"2022":78,"2023":154,"2024":74,"2025":144,"2026":62},
    "average":124,"pace":67,"delta":-57,"short":53,"last_order_date":"2026-10-02",
    "typical_order_quantity":12,"typical_interval_days":30,"next_expected_date":"2026-11-01"}],

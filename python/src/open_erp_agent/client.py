@@ -5,11 +5,22 @@ from __future__ import annotations
 import json
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 API_VERSION = "1"
 MAX_BODY_BYTES = 16 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
+
+_CRYSTAL_BALL_PART_FIELDS = frozenset({
+    "customer", "part_number", "revision", "treatment", "stock", "stock_checked", "quantities",
+    "average", "pace", "delta", "short", "last_order_date", "typical_order_quantity",
+    "typical_interval_days", "next_expected_date",
+})
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise HTTPError(req.full_url, code, msg, headers, fp)
 
 
 class AgentApiError(RuntimeError):
@@ -39,6 +50,7 @@ class AgentApiClient:
             raise ValueError("timeout must be positive.")
         self.endpoint = f"http://127.0.0.1:{parsed.port}"
         self.timeout = timeout
+        self._opener = build_opener(ProxyHandler({}), _NoRedirectHandler())
         self._token: str | None = None
 
     def pair(self, code: str) -> dict:
@@ -62,6 +74,35 @@ class AgentApiClient:
             payload["group_by"] = group_by
         return self._post("/v1/jobs/query", payload, authenticated=True)
 
+    def query_record_timestamps(
+        self,
+        kind: str,
+        *,
+        timestamp: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        last_days: int | None = None,
+        order: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+        number: str | None = None,
+        customer: str | None = None,
+        part_number: str | None = None,
+        revision: str | None = None,
+        name: str | None = None,
+        employee: str | None = None,
+    ) -> dict:
+        """Search permitted saved record timestamps; see the protocol for kinds and per-kind filters."""
+        payload: dict = {"kind": kind}
+        for key, value in (
+            ("timestamp", timestamp), ("date_from", date_from), ("date_to", date_to), ("last_days", last_days),
+            ("order", order), ("limit", limit), ("offset", offset), ("number", number), ("customer", customer),
+            ("part_number", part_number), ("revision", revision), ("name", name), ("employee", employee),
+        ):
+            if value is not None:
+                payload[key] = value
+        return self._post("/v1/records/timestamps", payload, authenticated=True)
+
     def part_operations(self, part_number: str, *, revision: str | None = None, customer: str | None = None) -> dict:
         payload: dict = {"part_number": part_number}
         if revision is not None:
@@ -73,6 +114,7 @@ class AgentApiClient:
     def open_part(
         self, *, build_ref: str, part_number: str, revision: str, customer: str,
     ) -> dict:
+        """Show a build from part operations, or a part timestamp result's ``record_ref``."""
         return self._post(
             "/v1/parts/open",
             {
@@ -82,6 +124,7 @@ class AgentApiClient:
                 "customer": customer,
             },
             authenticated=True,
+            timeout=130.0,
         )
 
     def propose_step_edit(
@@ -150,11 +193,12 @@ class AgentApiClient:
         line_number: int | None = None,
         part_number: str | None = None,
         revision: str | None = None,
+        record_ref: str | None = None,
     ) -> dict:
-        """Show a saved record in its builder: ``kind`` is po, quote, invoice, or job (a PO line in Job Builder)."""
+        """Show a saved record; ``record_ref`` selects an exact po, quote or invoice from a timestamp search."""
         payload = {"kind": kind, "number": number}
         for key, value in (("customer", customer), ("release_number", release_number), ("line_number", line_number),
-                           ("part_number", part_number), ("revision", revision)):
+                           ("part_number", part_number), ("revision", revision), ("record_ref", record_ref)):
             if value is not None:
                 payload[key] = value
         return self._post("/v1/records/open", payload, authenticated=True, timeout=130.0)
@@ -177,7 +221,17 @@ class AgentApiClient:
         payload: dict = {"parts": parts}
         if year is not None:
             payload["year"] = year
-        return self._post("/v1/crystal-ball/parts", payload, authenticated=True)
+        result = self._post("/v1/crystal-ball/parts", payload, authenticated=True)
+        result_parts = result.get("parts")
+        if not isinstance(result_parts, list) or not all(isinstance(part, dict) for part in result_parts):
+            raise AgentApiError("Open ERP returned an invalid Crystal Ball parts response.")
+        return {
+            **result,
+            "parts": [
+                {key: value for key, value in part.items() if key in _CRYSTAL_BALL_PART_FIELDS}
+                for part in result_parts
+            ],
+        }
 
     def disconnect(self) -> None:
         if self._token is None:
@@ -200,7 +254,7 @@ class AgentApiClient:
             headers["Authorization"] = f"Bearer {self._token}"
         request = Request(f"{self.endpoint}{route}", data=body, headers=headers, method="POST")
         try:
-            with urlopen(request, timeout=timeout or self.timeout) as response:
+            with self._opener.open(request, timeout=timeout or self.timeout) as response:
                 raw_response = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw_response) > MAX_RESPONSE_BYTES:
                 raise AgentApiError("Open ERP returned a response that was too large.")
