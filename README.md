@@ -70,6 +70,12 @@ confirmation. A step edit opens Part Builder's own Edit Build Step dialog for th
 person to review; the API never saves, so the person must click Save in Part
 Builder to keep the change.
 
+`blankets.query` (Master Schedule permission) reconciles saved blanket quantities
+and itemized releases, including closed releases, using the same calculation as
+Master Schedule. It returns invoiced quantities but no prices or amounts, and
+does not independently verify customer paperwork or unsaved changes. Follow the
+record and line pagination described in the protocol.
+
 `contacts.query` (Contact Registry permission) returns company and contact
 emails and phone numbers, without addresses. `documents.show` (Quote Builder or
 Invoicing permission) finds a saved quote or invoice PDF and selects it in the
@@ -80,6 +86,11 @@ creates nothing:
 client.query_contacts("acme", kind="customer")
 client.show_document("quote", "Q-1234", customer="Acme Corp")
 ```
+
+When `contacts.identities` is advertised, `query_contacts(..., identities_only=True)`
+returns company names and codes without contact details. Only a unique exact
+name or code resolves automatically; ask about partial, initial or similar
+matches, and remember that historical records may use other names.
 
 `modules.open` switches the Open ERP window to a module, as if the operator
 picked it in the sidebar, so an assistant can show where an answer comes from.

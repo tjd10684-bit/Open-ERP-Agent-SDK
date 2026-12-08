@@ -74,6 +74,17 @@ class AgentApiClient:
             payload["group_by"] = group_by
         return self._post("/v1/jobs/query", payload, authenticated=True)
 
+    def query_blankets(
+        self, po_number: str, *, customer: str | None = None,
+        record_offset: int | None = None, line_offset: int | None = None,
+    ) -> dict:
+        """Read a blanket's saved quantities and itemized releases from Master Schedule."""
+        payload = {"po_number": po_number}
+        for key, value in (("customer", customer), ("record_offset", record_offset), ("line_offset", line_offset)):
+            if value is not None:
+                payload[key] = value
+        return self._post("/v1/blankets/query", payload, authenticated=True)
+
     def query_record_timestamps(
         self,
         kind: str,
@@ -163,13 +174,23 @@ class AgentApiClient:
             payload["notes"] = notes
         return self._post("/v1/material-plans/add-lines", payload, authenticated=True, timeout=130.0)
 
-    def query_contacts(self, name: str, *, kind: str | None = None, include_inactive: bool = False) -> dict:
-        """Find Contact Registry companies or people whose name or contact code contains ``name``."""
+    def query_contacts(
+        self, name: str, *, kind: str | None = None,
+        include_inactive: bool = False, identities_only: bool = False,
+    ) -> dict:
+        """Find contacts, or company names and codes only when ``identities_only`` is true.
+
+        Check the ``contacts.identities`` pairing capability before requesting identity-only results.
+        """
+        if not isinstance(identities_only, bool):
+            raise ValueError("identities_only must be a boolean.")
         payload: dict = {"name": name}
         if kind is not None:
             payload["kind"] = kind
         if include_inactive:
             payload["include_inactive"] = True
+        if identities_only:
+            payload["identities_only"] = True
         return self._post("/v1/contacts/query", payload, authenticated=True)
 
     def show_document(self, kind: str, number: str, *, customer: str | None = None) -> dict:

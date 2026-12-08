@@ -56,7 +56,7 @@ Success (`200`):
   "api_version":"1",
   "access_token":"<bearer-token>",
   "database_name":"training.sqlite3",
-  "capabilities":["jobs.query","records.timestamps","parts.operations","contacts.query","parts.ordered_together","parts.open","parts.edit_step","material_plans.add_lines","documents.show","modules.open","records.open","crystal_ball.show_parts","crystal_ball.parts"],
+  "capabilities":["jobs.query","blankets.query","records.timestamps","parts.operations","contacts.query","contacts.identities","parts.ordered_together","parts.open","parts.edit_step","material_plans.add_lines","documents.show","modules.open","records.open","crystal_ball.show_parts","crystal_ball.parts"],
   "session_idle_minutes":30
 }
 ```
@@ -155,6 +155,44 @@ Grouped response:
   "total":6
 }
 ```
+
+## Reconcile blanket releases
+
+Capability `blankets.query`. `POST /v1/blankets/query` requires the bearer
+token and Master Schedule permission. Request an exact case-insensitive
+`po_number` and optionally an exact `customer`:
+
+```json
+{"po_number":"B-100","customer":"Acme","record_offset":0,"line_offset":0}
+```
+
+The read-only response groups saved lines by blanket order, part and revision.
+Each record identifies the order via `blanket_ref` and includes `type`
+(`blanket` or `legacy_balance`), `blanket_quantity`, `released_quantity`,
+`invoiced_quantity`, `remaining_unreleased`, `open_release_quantity`,
+`total_needed`, `end_date`, `shown_on_blankets_tab_by_default`, warnings, and
+itemized `balance_lines` and `release_lines`. Each line includes its line and
+release numbers, part, revision, ordered and invoiced quantities, closed state
+and due date. Closed releases count toward released quantity. For legacy
+balances, the saved balance is already unreleased; releases are not subtracted
+from it again. Invoiced quantity is not proof of actual shipment.
+
+`matching_order_count` can expose ambiguous PO numbers; `orders_without_blanket_lines`
+lists up to 100 matching orders with no blanket lines and flags truncation.
+`unmatched_release_lines` identifies linked releases whose part/revision has no
+matching balance; its count and truncation flag are separate.
+
+At most 100 records and 500 itemized lines (across the current record page and
+unmatched lines) are returned per call. Follow `next_line_offset` for all line
+pages of the current `record_offset`, then follow `next_record_offset` with
+`line_offset` reset to zero. Unmatched lines repeat on each record page.
+Per-record totals always cover all of that record's saved lines, even when
+`lines_truncated` is true. Both offsets must be non-negative integers.
+
+Results use the same Master Schedule calculation and saved database, not an
+independent comparison with the UI or the customer's original documents.
+Prices, amounts, free-text notes and file paths are not returned. Clients must
+ask for approval and disclose that results are shared with the selected model.
 
 ## Search record timestamps
 
@@ -626,6 +664,37 @@ terms are omitted.
                              "phone":"","is_primary":true,"invoice_attention":false,"inactive":false}]}],
   "total":1,
   "truncated":false
+}
+```
+
+For company identification without contact details, require the advertised
+`contacts.identities` capability and set `identities_only` to true:
+
+```json
+{"name":"ACM","kind":"customer","include_inactive":true,"identities_only":true}
+```
+
+The read uses company names, codes and status only; it does not read or return
+people, email addresses or phone numbers. It also suggests company initials and,
+when no other match is found, closely spelled company names. Spelling
+suggestions require both normalized names to have at least five characters and
+a `SequenceMatcher` similarity of at least 0.9.
+`resolution.status` is `resolved` only for a unique exact name or code whose
+company name is not shared by another eligible company. Partial, initial and similar
+matches are `ambiguous`, even if only one suggestion is shown; no matches are
+`not_found`. Ask the user before choosing among suggestions. Searching saved
+business records by the resolved name can still miss historical spellings.
+This mode also requires Contact Registry permission.
+
+```json
+{
+  "api_version":"1",
+  "request":{"name":"ACM","kind":"customer","include_inactive":true,"identities_only":true},
+  "scope":"Contact Registry company names and codes only, including inactive companies when requested",
+  "companies":[{"company":"Acme Tooling","contact_code":"ACM","inactive":false,"match":"code"}],
+  "total":1,
+  "truncated":false,
+  "resolution":{"status":"resolved","customer":"Acme Tooling"}
 }
 ```
 

@@ -38,7 +38,7 @@ class FakeApi:
                             "stock": 9, "notes": "legacy free text", "unlisted_field": "unlisted",
                         }]
                     }
-                elif self.path in ("/v1/jobs/query", "/v1/records/timestamps", "/v1/parts/operations", "/v1/parts/open", "/v1/parts/edit-step", "/v1/material-plans/add-lines", "/v1/contacts/query", "/v1/documents/show", "/v1/modules/open", "/v1/records/open", "/v1/parts/ordered-together", "/v1/crystal-ball/show-parts", "/v1/crystal-ball/parts") and self.headers.get("Authorization") == "Bearer secret-token":
+                elif self.path in ("/v1/jobs/query", "/v1/blankets/query", "/v1/records/timestamps", "/v1/parts/operations", "/v1/parts/open", "/v1/parts/edit-step", "/v1/material-plans/add-lines", "/v1/contacts/query", "/v1/documents/show", "/v1/modules/open", "/v1/records/open", "/v1/parts/ordered-together", "/v1/crystal-ball/show-parts", "/v1/crystal-ball/parts") and self.headers.get("Authorization") == "Bearer secret-token":
                     response = {"records": [], "total": 0, "truncated": False}
                 elif self.path == "/v1/disconnect":
                     response = {"disconnected": True}
@@ -145,6 +145,38 @@ def test_timestamp_query_and_exact_record_open_forward_filters_and_authenticatio
         assert api.requests[3][1] == {
             "kind": "quote", "number": "", "customer": "Acme", "record_ref": "draft-1",
         }
+    finally:
+        api.close()
+
+
+def test_blanket_query_forwards_exact_filters_and_authentication():
+    api = FakeApi()
+    try:
+        client = AgentApiClient(api.endpoint)
+        client.pair("code")
+        client.query_blankets("B-100", customer="Sampleton", record_offset=0, line_offset=500)
+        assert api.requests[1] == (
+            "/v1/blankets/query", {"po_number": "B-100", "customer": "Sampleton",
+                                    "record_offset": 0, "line_offset": 500}, "Bearer secret-token",
+        )
+    finally:
+        api.close()
+
+
+def test_contact_identity_lookup_forwards_only_requested_fields():
+    api = FakeApi()
+    try:
+        client = AgentApiClient(api.endpoint)
+        client.pair("code")
+        client.query_contacts("ACM", kind="customer", include_inactive=True, identities_only=True)
+        assert api.requests[1] == (
+            "/v1/contacts/query",
+            {"name": "ACM", "kind": "customer", "include_inactive": True, "identities_only": True},
+            "Bearer secret-token",
+        )
+        with pytest.raises(ValueError, match="identities_only must be a boolean"):
+            client.query_contacts("ACM", identities_only="yes")
+        assert len(api.requests) == 2
     finally:
         api.close()
 
