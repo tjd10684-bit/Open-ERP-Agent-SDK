@@ -68,6 +68,8 @@ flowchart LR
 | `records.timestamps` | `query_record_timestamps` | When records were created, updated and so on | No |
 | `parts.operations` | `part_operations` | Part Builder steps and bar/plate stock sizing | No |
 | `contacts.query` | `query_contacts` | Contact Registry emails and phone numbers | No |
+| `contacts.identities` | `query_contacts(..., identities_only=True)` | Company names and codes only, to check a customer name | No |
+| `blankets.query` | `query_blankets` | Blanket, release and invoiced quantities for a blanket PO | No |
 | `parts.ordered_together` | `ordered_together` | Parts a customer keeps ordering together | No |
 | `crystal_ball.parts` | `crystal_ball_parts` | Crystal Ball stock, yearly quantities, pace, short | No |
 | `modules.open` | `open_module` | Switches Open ERP to a module | No |
