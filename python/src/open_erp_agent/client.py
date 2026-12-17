@@ -18,6 +18,10 @@ _CRYSTAL_BALL_PART_FIELDS = frozenset({
 })
 
 
+def _document_folder(kind: str, **identity) -> dict:
+    return {"kind": kind, **{key: value for key, value in identity.items() if value is not None}}
+
+
 class _NoRedirectHandler(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise HTTPError(req.full_url, code, msg, headers, fp)
@@ -223,6 +227,61 @@ class AgentApiClient:
             if value is not None:
                 payload[key] = value
         return self._post("/v1/records/open", payload, authenticated=True, timeout=130.0)
+
+    def list_documents(
+        self,
+        kind: str,
+        *,
+        number: str | None = None,
+        customer: str | None = None,
+        release_number: int | None = None,
+        line_number: int | None = None,
+        part_number: str | None = None,
+        revision: str | None = None,
+        record_ref: str | None = None,
+        job_ref: str | None = None,
+        build_ref: str | None = None,
+        subfolder: str | None = None,
+    ) -> dict:
+        """List the files in a saved part, po, job or customer's document folder; creates nothing.
+
+        A part needs ``build_ref``, ``part_number``, ``revision`` and ``customer`` from part operations;
+        a po or job is named as for ``open_record`` (a job may give ``job_ref`` instead of a line);
+        a customer gives only ``customer``.
+        """
+        payload = _document_folder(
+            kind, number=number, customer=customer, release_number=release_number, line_number=line_number,
+            part_number=part_number, revision=revision, record_ref=record_ref, job_ref=job_ref, build_ref=build_ref,
+        )
+        if subfolder is not None:
+            payload["subfolder"] = subfolder
+        return self._post("/v1/documents/list", payload, authenticated=True, timeout=130.0)
+
+    def open_document(
+        self,
+        kind: str,
+        path: str,
+        *,
+        number: str | None = None,
+        customer: str | None = None,
+        release_number: int | None = None,
+        line_number: int | None = None,
+        part_number: str | None = None,
+        revision: str | None = None,
+        record_ref: str | None = None,
+        job_ref: str | None = None,
+        build_ref: str | None = None,
+    ) -> dict:
+        """Open one file from ``list_documents`` with the computer's default program; get approval first.
+
+        ``path`` is the file's ``path`` exactly as listed, and the record is named as for ``list_documents``.
+        """
+        payload = _document_folder(
+            kind, number=number, customer=customer, release_number=release_number, line_number=line_number,
+            part_number=part_number, revision=revision, record_ref=record_ref, job_ref=job_ref, build_ref=build_ref,
+        )
+        payload["path"] = path
+        return self._post("/v1/documents/open", payload, authenticated=True, timeout=130.0)
 
     def ordered_together(self, **options) -> dict:
         """Groups of a customer's parts repeatedly on the same PO (options: years, min_orders, together,

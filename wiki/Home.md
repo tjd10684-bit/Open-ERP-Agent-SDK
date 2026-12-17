@@ -77,6 +77,8 @@ flowchart LR
 | `parts.open` | `open_part` | Shows a build in Part Builder | No |
 | `crystal_ball.show_parts` | `show_crystal_ball_parts` | Filters Crystal Ball's Projections to some parts | No |
 | `documents.show` | `show_document` | Selects a saved quote or invoice PDF in File Explorer | No |
+| `documents.list` | `list_documents` | Lists the files in a part, PO, job or customer folder | No |
+| `documents.open` | `open_document` | Opens one listed file in its default program | No |
 | `parts.edit_step` | `propose_step_edit` | Fills in Part Builder's Edit Build Step dialog for review | Only if the person clicks **Save** |
 | `material_plans.add_lines` | `add_material_plan_lines` | Adds PO lines to this week's material plan | **Yes, saves directly** |
 

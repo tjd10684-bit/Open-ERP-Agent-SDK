@@ -38,7 +38,7 @@ class FakeApi:
                             "stock": 9, "notes": "legacy free text", "unlisted_field": "unlisted",
                         }]
                     }
-                elif self.path in ("/v1/jobs/query", "/v1/blankets/query", "/v1/records/timestamps", "/v1/parts/operations", "/v1/parts/open", "/v1/parts/edit-step", "/v1/material-plans/add-lines", "/v1/contacts/query", "/v1/documents/show", "/v1/modules/open", "/v1/records/open", "/v1/parts/ordered-together", "/v1/crystal-ball/show-parts", "/v1/crystal-ball/parts") and self.headers.get("Authorization") == "Bearer secret-token":
+                elif self.path in ("/v1/jobs/query", "/v1/blankets/query", "/v1/records/timestamps", "/v1/parts/operations", "/v1/parts/open", "/v1/parts/edit-step", "/v1/material-plans/add-lines", "/v1/contacts/query", "/v1/documents/show", "/v1/documents/list", "/v1/documents/open", "/v1/modules/open", "/v1/records/open", "/v1/parts/ordered-together", "/v1/crystal-ball/show-parts", "/v1/crystal-ball/parts") and self.headers.get("Authorization") == "Bearer secret-token":
                     response = {"records": [], "total": 0, "truncated": False}
                 elif self.path == "/v1/disconnect":
                     response = {"disconnected": True}
@@ -145,6 +145,29 @@ def test_timestamp_query_and_exact_record_open_forward_filters_and_authenticatio
         assert api.requests[3][1] == {
             "kind": "quote", "number": "", "customer": "Acme", "record_ref": "draft-1",
         }
+    finally:
+        api.close()
+
+
+def test_document_folder_list_and_open_send_only_the_given_identity():
+    api = FakeApi()
+    try:
+        client = AgentApiClient(api.endpoint)
+        client.pair("code")
+        client.list_documents("job", number="9001", job_ref="job-7", subfolder="")
+        client.list_documents("customer", customer="ACM")
+        client.open_document(
+            "part", "DRAWINGS/P-10.pdf", build_ref="build-1", part_number="P-10", revision="B", customer="Acme",
+        )
+        assert api.requests[1:] == [
+            ("/v1/documents/list", {"kind": "job", "number": "9001", "job_ref": "job-7", "subfolder": ""},
+             "Bearer secret-token"),
+            ("/v1/documents/list", {"kind": "customer", "customer": "ACM"}, "Bearer secret-token"),
+            ("/v1/documents/open", {
+                "kind": "part", "customer": "Acme", "part_number": "P-10", "revision": "B", "build_ref": "build-1",
+                "path": "DRAWINGS/P-10.pdf",
+            }, "Bearer secret-token"),
+        ]
     finally:
         api.close()
 

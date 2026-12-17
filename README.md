@@ -87,6 +87,18 @@ client.query_contacts("acme", kind="customer")
 client.show_document("quote", "Q-1234", customer="Acme Corp")
 ```
 
+`documents.list` lists the files in a saved part, PO, job or customer's document
+folder without creating it, and `documents.open` opens one listed file with the
+computer's default program for its type. Only document types such as PDFs, Office
+files, pictures, drawings and CNC programs open; get the operator's approval for
+each file. Folders that belong to another record are named in
+`other_record_folders` rather than listed:
+
+```python
+listing = client.list_documents("job", number="9002", line_number=1)
+client.open_document("job", listing["files"][0]["path"], number="9002", line_number=1)
+```
+
 When `contacts.identities` is advertised, `query_contacts(..., identities_only=True)`
 returns company names and codes without contact details. Only a unique exact
 name or code resolves automatically; ask about partial, initial or similar

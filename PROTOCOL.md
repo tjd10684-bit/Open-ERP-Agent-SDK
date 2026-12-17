@@ -56,7 +56,7 @@ Success (`200`):
   "api_version":"1",
   "access_token":"<bearer-token>",
   "database_name":"training.sqlite3",
-  "capabilities":["jobs.query","blankets.query","records.timestamps","parts.operations","contacts.query","contacts.identities","parts.ordered_together","parts.open","parts.edit_step","material_plans.add_lines","documents.show","modules.open","records.open","crystal_ball.show_parts","crystal_ball.parts"],
+  "capabilities":["jobs.query","blankets.query","records.timestamps","parts.operations","contacts.query","contacts.identities","parts.ordered_together","parts.open","parts.edit_step","material_plans.add_lines","documents.show","documents.list","documents.open","modules.open","records.open","crystal_ball.show_parts","crystal_ball.parts"],
   "session_idle_minutes":30
 }
 ```
@@ -293,8 +293,9 @@ For a selected part, pass `record_ref` as `build_ref` plus its exact identifying
 fields to `parts.open`. For a selected PO, quote or invoice, pass `record_ref`
 and its number to `records.open` to select that exact saved record. A `job`
 reference identifies the saved job, but `records.open` can only navigate to its
-associated customer PO line, not necessarily that job or a component. References
-from other kinds are not generally valid for these open routes.
+associated customer PO line, not necessarily that job or a component. Pass it as
+`job_ref` to `documents.list` or `documents.open` for that exact job's folder.
+References from other kinds are not generally valid for these open routes.
 
 ## Part operations
 
@@ -729,6 +730,94 @@ It never generates a PDF or creates a folder.
 
 When no PDF is found, `found` is false, `path` is empty and `next_step` says to
 generate it in Quote Builder or Invoice Builder first.
+
+## List a saved record's documents
+
+Capability `documents.list`. `POST /v1/documents/list`
+
+```json
+{"kind":"job","number":"9002","line_number":1}
+```
+
+This lists the files in the document folder Open ERP keeps for one saved record.
+`kind` is:
+
+- `part`: a Part Builder build. Must contain exactly `build_ref`,
+  `part_number`, `revision` and `customer`, as for `parts.open`.
+- `po`: a customer PO, named as for `records.open`.
+- `job`: the saved job on one standard or release PO line, with the line named
+  as for `records.open`. A line with more than one job is rejected with the
+  choices' `job_ref`s. Instead of a line, `job_ref` (a job timestamp result's
+  `record_ref`) with its PO `number`, and optionally `customer`, `part_number`
+  and `revision`, selects that exact job, including component jobs.
+- `customer`: a Contact Registry company. Must contain only `customer`, its exact
+  name or contact code; inactive companies are included. Partial or ambiguous
+  names are rejected with the matches.
+
+Optional `subfolder` lists one folder inside the record's folder, written as in
+the listed paths. Permission for that record's builder is required: Part
+Builder, PO Builder, Job Builder or Contact Registry.
+
+Open ERP only looks for the record's existing folder; it never creates one.
+Hidden, system and temporary working files are skipped. Folders that belong to a
+different record, such as a part's job folders or a customer's part and PO
+folders, are not listed; they are returned in `other_record_folders` with their
+`record_type`, so the client can ask about that record instead. At most 200
+files and 50 other-record folders are returned, and `truncated` is true when
+there are more.
+
+```json
+{
+  "kind":"job","number":"9002","customer":"Acme","order_type":"Standard","release_number":null,
+  "line_number":1,"part_number":"P-10","revision":"B",
+  "folder_found":true,
+  "folder":"G:\\ERP\\100 CUSTOMERS\\ACM - Acme\\PARTS\\P-10\\REV B\\JOBS\\P-10 PO 9002",
+  "subfolder":"",
+  "files":[
+    {"path":"P-10 TRAVELER.pdf","modified":"2026-05-02T09:14:00","size":48213,"openable":true},
+    {"path":"SCANS/first article.jpg","modified":"2026-05-03T13:40:12","size":912004,"openable":true}
+  ],
+  "other_record_folders":[],
+  "truncated":false,
+  "next_step":"To open a file marked openable, ask to open it by its path."
+}
+```
+
+`part` results contain `customer`, `part_number` and `revision`; `po` results
+contain the `records.open` fields; `customer` results contain `customer` and
+`contact_code`. `openable` is true for document types `documents.open` accepts:
+PDFs, Office and OpenDocument files, text and CSV, pictures, saved emails, and
+the drawing, CNC program and inspection plan types Part Builder uses. When the
+record has no folder yet, `folder_found` is false and `files` is empty.
+
+## Open a document from a record's folder
+
+Capability `documents.open`. `POST /v1/documents/open`
+
+```json
+{"kind":"job","number":"9002","line_number":1,"path":"P-10 TRAVELER.pdf"}
+```
+
+The record is named as for `documents.list`, and `path` is a file's `path`
+exactly as listed. Open ERP opens that file with the program this computer uses
+for its file type, as if the operator double-clicked it. Clients must get the
+operator's approval for each file. The same permission as `documents.list` is
+required.
+
+The file must be inside the record's own folder and of an openable type.
+Absolute paths, `..`, drive or stream names (`:`), hidden or temporary files,
+another record's folder and other file types such as programs and scripts are
+rejected with `invalid_request`, as is a record with no folder. Open ERP never
+reads the file's contents, and returns only its name and path:
+
+```json
+{"kind":"job","number":"9002","customer":"Acme","order_type":"Standard","release_number":null,
+ "line_number":1,"part_number":"P-10","revision":"B",
+ "opened":true,"file_name":"P-10 TRAVELER.pdf","path":"P-10 TRAVELER.pdf",
+ "next_step":"The file is open in its default program on this computer."}
+```
+
+Both capabilities are optional; clients must check pairing's `capabilities`.
 
 ## Errors
 

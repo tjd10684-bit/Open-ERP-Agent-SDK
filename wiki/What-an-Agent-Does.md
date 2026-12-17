@@ -55,6 +55,9 @@ With the Open ERP Agent API, an agent **can**:
 - **Show** things in the running Open ERP window: a module, a saved record or
   part, a Crystal Ball filter, or a PDF selected in File Explorer. These change
   nothing, and builders still ask before discarding unsaved work.
+- **Open** a document from a saved record's folder in this computer's default
+  program, after listing the folder. Only document types open, never programs or
+  scripts, and the agent never sees what is inside.
 - **Propose** a Part Builder step edit. Open ERP fills in its own **Edit Build
   Step** dialog, and the change stays unsaved until the person clicks **Save**.
 - **Save** PO lines to this week's Material Planner plan. This is the only
@@ -62,7 +65,7 @@ With the Open ERP Agent API, an agent **can**:
 
 It **can't**:
 
-- Run SQL, open or choose a database, or read files.
+- Run SQL, open or choose a database, or read the contents of files.
 - See prices, costs, pay, or Employee Registry. Results leave these out.
 - Do anything the signed-in employee lacks permission for. Open ERP returns
   `403 forbidden`.
