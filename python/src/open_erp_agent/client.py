@@ -89,6 +89,17 @@ class AgentApiClient:
                 payload[key] = value
         return self._post("/v1/blankets/query", payload, authenticated=True)
 
+    def query_order_materials(
+        self, number: str, *, customer: str | None = None,
+        release_number: int | None = None, offset: int | None = None,
+    ) -> dict:
+        """Read a saved PO's lines and current recorded Part Builder materials."""
+        payload = {"number": number}
+        for key, value in (("customer", customer), ("release_number", release_number), ("offset", offset)):
+            if value is not None:
+                payload[key] = value
+        return self._post("/v1/orders/materials", payload, authenticated=True)
+
     def query_record_timestamps(
         self,
         kind: str,

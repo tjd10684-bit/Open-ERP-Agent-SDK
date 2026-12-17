@@ -194,6 +194,25 @@ independent comparison with the UI or the customer's original documents.
 Prices, amounts, free-text notes and file paths are not returned. Clients must
 ask for approval and disclose that results are shared with the selected model.
 
+## Read PO materials
+
+Capability `orders.materials`. `POST /v1/orders/materials` requires pairing and
+both PO Builder and Part Builder access. Send an exact PO `number` and optionally
+`customer`, `release_number` (starting at 1), and `offset` (starting at 0).
+Ambiguous orders require an exact customer or release selection. A plain blanket
+number selects the blanket itself rather than combining its releases.
+
+The response contains the order identity plus `lines`, `total`, `offset`, and
+`truncated`. Each line contains its position, part, revision, ordered quantity,
+`material_status`, `stock`, and `material_operations`. Material operations may
+include `supplier_references` with `supplier`, `supplier_part`, and `source_position`
+for a recognized McMaster-Carr catalog entry in the step or its immediately
+following note. Closed lines are included.
+The stock and purchase operation descriptions come from current saved Part
+Builder data, not verified historical consumption. Structured prices and costs
+are omitted. When `truncated` is true, add the returned line count to `offset`
+to continue. This read does not create or change a Material Planner entry.
+
 ## Search record timestamps
 
 Capability `records.timestamps`. `POST /v1/records/timestamps`
